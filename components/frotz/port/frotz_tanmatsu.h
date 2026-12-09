@@ -28,6 +28,7 @@ extern "C" {
 // Key codes of tm_input_key() above the Z-machine's own (frotz.h ZC_*).
 #define TM_KEY_PAGE_UP   0xF001
 #define TM_KEY_PAGE_DOWN 0xF002
+#define TM_KEY_POWER     0xF003
 
 bool     tm_screen_init(void);
 void     tm_screen_clear(void);
@@ -60,6 +61,15 @@ void tm_run_story(const char* path) __attribute__((noreturn));
 
 // The folder of the running story: saved games go there.
 extern char tm_story_folder[128];
+
+// True once a story runs (tm_run_story): the power button then asks to go
+// back to the list of stories.
+extern bool tm_in_story;
+void        tm_back_to_list(void) __attribute__((noreturn));
+// A question on the bottom row, over the screen; tm_screen_redraw draws
+// the screen again.
+void tm_screen_overlay(const char* text);
+void tm_screen_redraw(void);
 
 // The computer the story is told it runs on: INTERP_MSDOS (the IBM PC,
 // the default) or INTERP_AMIGA (frotz.h).

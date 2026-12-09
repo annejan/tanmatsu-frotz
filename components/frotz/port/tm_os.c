@@ -27,6 +27,7 @@
 static const char TAG[] = "frotz";
 
 char tm_story_folder[128];
+bool tm_in_story;
 int  tm_interpreter_number = INTERP_MSDOS;
 
 // Not in frotz.h: main.c declares them itself.
@@ -100,8 +101,14 @@ static char* with_extension(const char* stem, const char* ext) {
     return name;
 }
 
+void tm_back_to_list(void) {
+    ESP_LOGI(TAG, "Back to the list of stories");
+    restart_app();
+}
+
 void tm_run_story(const char* path) {
     ESP_LOGI(TAG, "Story %s", path);
+    tm_in_story = true;
 
     // The saved games go next to the story file.
     snprintf(tm_story_folder, sizeof(tm_story_folder), "%s", path);

@@ -51,13 +51,14 @@ map in Infocom's own graphics font, in colour.
 | Up and Down | The commands you typed before |
 | Enter | Sends the command |
 | Esc | Clears the line |
-| Power button | Back to the launcher |
+| Power button | Back to the list of stories (it asks first: Y or the power button again) |
 
 `save` and `restore` ask for a file name; Enter takes the name shown. The
 saved games go next to the story file.
 
 In the list of stories: Up and Down choose, Left and Right change the
-computer (IBM PC or Amiga), Enter starts, Esc goes back to the launcher.
+computer (IBM PC or Amiga), Enter starts, Esc or the power button goes back
+to the launcher.
 The list shows the last story you played first.
 
 ## Building

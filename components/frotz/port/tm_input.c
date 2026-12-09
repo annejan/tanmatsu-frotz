@@ -36,6 +36,9 @@ static uint16_t utf8_char(const char* text) {
 }
 
 // One input event as a key, or 0 for an event that is not a key.
+static bool asking;
+static void power_button(void);
+
 static uint16_t translate(const bsp_input_event_t* event) {
     switch (event->type) {
         case INPUT_EVENT_TYPE_KEYBOARD: {
@@ -88,12 +91,39 @@ static uint16_t translate(const bsp_input_event_t* event) {
         }
         case INPUT_EVENT_TYPE_ACTION:
             if (event->args_action.type == BSP_INPUT_ACTION_TYPE_POWER_BUTTON && event->args_action.state) {
-                tm_leave();
+                if (asking) {
+                    return TM_KEY_POWER;
+                }
+                power_button();
             }
             return 0;
         default:
             return 0;
     }
+}
+
+// The power button: back to the list of stories after a question while a
+// story runs, else to the launcher. While the question is up, the power
+// button is TM_KEY_POWER: pressed twice, it leaves.
+
+static void power_button(void) {
+    if (asking) {
+        return;
+    }
+    if (!tm_in_story) {
+        tm_leave();
+    }
+    asking = true;
+    tm_screen_overlay(" Back to the list of stories? Unsaved progress is lost. Y or power: yes. N: no.");
+    uint16_t key;
+    do {
+        key = tm_input_key(-1);
+    } while (key != 'y' && key != 'Y' && key != TM_KEY_POWER && key != 'n' && key != 'N' && key != ZC_ESCAPE);
+    asking = false;
+    if (key == 'y' || key == 'Y' || key == TM_KEY_POWER) {
+        tm_back_to_list();
+    }
+    tm_screen_redraw();
 }
 
 uint16_t tm_input_key(int timeout_ms) {

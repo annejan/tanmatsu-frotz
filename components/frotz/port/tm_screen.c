@@ -255,6 +255,31 @@ static void draw_cell(int row, int col, bool cursor) {
     tm_draw_glyph(&fb, col * TM_CELL_W, row * TM_CELL_H, cell->c, cell->style, fg, bg);
 }
 
+// A question on the bottom row of the panel, over whatever is there (the
+// grid or the version 6 canvas), until tm_screen_redraw.
+void tm_screen_overlay(const char* text) {
+    tm_screen_begin_draw();
+    const int y = (TM_ROWS - 1) * TM_CELL_H;
+    const int len = (int)strlen(text);
+    for (int c = 0; c < TM_COLS; c++) {
+        const uint32_t ch = c < len ? (uint8_t)text[c] : ' ';
+        tm_draw_glyph(&fb, c * TM_CELL_W, y, ch, 0, palette[BLACK_COLOUR], palette[WHITE_COLOUR]);
+    }
+    tm_screen_present();
+}
+
+// Draws the whole screen again (after tm_screen_overlay).
+void tm_screen_redraw(void) {
+    if (tm_v6) {
+        tm_v6_touch(0, 0, TM_V6_WIDTH, TM_V6_HEIGHT);
+    } else {
+        for (int r = 0; r < TM_ROWS; r++) {
+            dirty[r] = true;
+        }
+    }
+    tm_screen_flush(false);
+}
+
 pax_buf_t* tm_screen_buf(void) {
     return &fb;
 }
