@@ -172,10 +172,12 @@ static void history_add(const zchar* line) {
 // Erases the last count characters before the cursor and moves the
 // cursor back over them.
 static void erase_back(int count) {
-    int row, col;
+    const int uw = tm_screen_unit_w();
+    int       row, col;
     tm_screen_get_cursor(&row, &col);
-    for (int i = 0; i < count && col > 0; i++) {
-        tm_screen_set_cursor(row, --col);
+    for (int i = 0; i < count && col >= uw; i++) {
+        col -= uw;
+        tm_screen_set_cursor(row, col);
         os_display_char(' ');
     }
     tm_screen_set_cursor(row, col);
@@ -264,18 +266,21 @@ static zchar edit_line(zchar* buf, int limit, int timeout, bool with_history, bo
 zchar os_read_line(int max, zchar* buf, int timeout, int width, int continued) {
     (void)continued;
     // The text already in buf is on the screen; the cursor is after it.
-    int row, col;
+    // In characters; the screen counts in units (tm_screen_unit_w).
+    const int uw = tm_screen_unit_w();
+    int       row, col;
     tm_screen_get_cursor(&row, &col);
     int limit = max;
-    if (width - 1 < limit) {
-        limit = width - 1;
+    if (width / uw - 1 < limit) {
+        limit = width / uw - 1;
     }
-    int start = col - zlen(buf);
+    int start = col / uw - zlen(buf);
     if (start < 0) {
         start = 0;
     }
-    if (TM_COLS - 1 - start < limit) {
-        limit = TM_COLS - 1 - start;
+    const int cols = tm_screen_width() / uw;
+    if (cols - 1 - start < limit) {
+        limit = cols - 1 - start;
     }
     if (limit < 0) {
         limit = 0;
@@ -300,7 +305,7 @@ void os_more_prompt(void) {
     do {
         key = tm_input_key(-1);
     } while (key == TM_KEY_PAGE_UP || key == TM_KEY_PAGE_DOWN);
-    os_erase_area(row + 1, col + 1, row + 1, col + 6, -1);
+    os_erase_area(row + 1, col + 1, row + tm_screen_unit_h(), col + 6 * tm_screen_unit_w(), -1);
     tm_screen_set_cursor(row, col);
 }
 
@@ -316,7 +321,7 @@ static void prompt_show(const char* text) {
 }
 
 static void prompt_erase(void) {
-    os_erase_area(prompt_row + 1, prompt_col + 1, prompt_row + 1, TM_COLS, -1);
+    os_erase_area(prompt_row + 1, prompt_col + 1, prompt_row + tm_screen_unit_h(), tm_screen_width(), -1);
     tm_screen_set_cursor(prompt_row, prompt_col);
 }
 
@@ -361,7 +366,8 @@ char* os_read_file_name(const char* default_name, int flag) {
     name[n] = 0;
     int row, col;
     tm_screen_get_cursor(&row, &col);
-    int limit = TM_COLS - 1 - (col - n);
+    const int uw    = tm_screen_unit_w();
+    int       limit = tm_screen_width() / uw - 1 - (col / uw - n);
     if (limit > 40) {
         limit = 40;
     }

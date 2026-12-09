@@ -21,6 +21,7 @@
 #include "frotz_tanmatsu.h"
 #include "tm_blorb.h"
 #include "tm_sound.h"
+#include "tm_v6.h"
 #include "sdlog.h"
 
 static const char TAG[] = "frotz";
@@ -56,6 +57,7 @@ static void restart_app(void) {
 }
 
 static void show_message(const char* message, const char* footer) {
+    tm_v6 = false;  // messages go on the grid, over the whole panel
     tm_screen_clear();
     tm_screen_text(1, 2, "Frotz", REVERSE_STYLE, WHITE_COLOUR, BLACK_COLOUR);
     int         row = 3;
@@ -140,7 +142,9 @@ void tm_run_story(const char* path) {
     os_reset_screen();
     ESP_LOGI(TAG, "The story ended");
 
-    // Leave the last text on the screen, with a line at the bottom.
+    // Leave the last text on the screen, with a line at the bottom (on
+    // the grid; a version 6 picture stays under it).
+    tm_v6 = false;
     tm_screen_text(TM_ROWS - 1, 0, "[The story has ended. Press a key.]", REVERSE_STYLE, WHITE_COLOUR,
                    BLACK_COLOUR);
     tm_screen_flush(false);
@@ -176,7 +180,17 @@ void os_init_screen(void) {
             z_header.flags &= ~UNDO_FLAG;
         }
     }
-    if (z_header.version == V6) {
+    // Version 6: a screen of pixels (tm_v6.c), with Infocom's pictures
+    // if the .MG1 file is next to the story.
+    bool pictures = false;
+    if (z_header.version == V6 && tm_v6_start()) {
+        pictures = tm_pictures_open(f_setup.story_file);
+        if (pictures) {
+            z_header.config |= CONFIG_PICTURES;
+            z_header.flags &= ~MENU_FLAG;
+        }
+    }
+    if (z_header.version == V6 && !pictures) {
         z_header.flags &= ~GRAPHICS_FLAG;
     }
 
@@ -189,10 +203,10 @@ void os_init_screen(void) {
 
     z_header.screen_rows   = TM_ROWS;
     z_header.screen_cols   = TM_COLS;
-    z_header.screen_width  = TM_COLS;
-    z_header.screen_height = TM_ROWS;
-    z_header.font_width    = 1;
-    z_header.font_height   = 1;
+    z_header.screen_width  = tm_v6 ? TM_V6_WIDTH : TM_COLS;
+    z_header.screen_height = tm_v6 ? TM_V6_HEIGHT : TM_ROWS;
+    z_header.font_width    = tm_screen_unit_w();
+    z_header.font_height   = tm_screen_unit_h();
 
     // The interpreter number (standard 1.1, 11.1.3): the computer the story
     // thinks it runs on, chosen per story in the list (picker.c). Frotz's

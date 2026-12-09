@@ -37,6 +37,11 @@ void     tm_screen_text(int row, int col, const char* utf8, int style, int fg, i
 void     tm_screen_set_cursor(int row, int col);
 void     tm_screen_get_cursor(int* row, int* col);
 uint16_t tm_screen_get(int row, int col);
+// The size of a character and the width of the screen in the story's
+// units: cells (1 x 1, 80 wide), or pixels for version 6 (tm_v6.c).
+int      tm_screen_unit_w(void);
+int      tm_screen_unit_h(void);
+int      tm_screen_width(void);
 // One cell, for tests: the character, style bits (0x40: font 3) and colours.
 void     tm_screen_get_cell(int row, int col, uint16_t* c, int* style, int* fg, int* bg);
 

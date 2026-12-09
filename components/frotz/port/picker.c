@@ -47,7 +47,7 @@ static const struct {
     {48, "840904", "Zork II: The Wizard of Frobozz"},
     {17, "840727", "Zork III: The Dungeon Master"},
     {57, "871221", "Beyond Zork: The Coconut of Quendor"},
-    {393, "890714", "Zork Zero: The Revenge of Megaboz (no pictures yet)"},
+    {393, "890714", "Zork Zero: The Revenge of Megaboz"},
 };
 
 // A story file: version 1 to 8 in the first byte, a serial number of six

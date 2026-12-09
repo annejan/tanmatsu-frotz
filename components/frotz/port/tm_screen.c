@@ -17,12 +17,10 @@
 #include "pax_text.h"
 #include "terminal_font.h"
 #include "tm_font3.h"
+#include "tm_v6.h"
 
 static const char TAG[] = "screen";
 
-// A cell in Infocom's character graphics font (font 3): a style bit that
-// the Z-machine does not use.
-#define FONT3_STYLE 0x40
 
 typedef struct {
     uint16_t c;
@@ -100,6 +98,9 @@ bool tm_screen_init(void) {
 }
 
 void tm_screen_clear(void) {
+    if (tm_v6) {
+        tm_v6_clear(palette[BLACK_COLOUR]);
+    }
     for (int r = 0; r < TM_ROWS; r++) {
         for (int c = 0; c < TM_COLS; c++) {
             cells[r][c] = (cell_t){' ', 0, WHITE_COLOUR, BLACK_COLOUR};
@@ -138,11 +139,19 @@ void tm_screen_text(int row, int col, const char* utf8, int style, int fg, int b
 }
 
 void tm_screen_set_cursor(int row, int col) {
+    if (tm_v6) {
+        tm_v6_set_cursor(row, col);
+        return;
+    }
     cursor_row = clamp(row, 0, TM_ROWS - 1);
     cursor_col = clamp(col, 0, TM_COLS - 1);
 }
 
 void tm_screen_get_cursor(int* row, int* col) {
+    if (tm_v6) {
+        tm_v6_get_cursor(row, col);
+        return;
+    }
     *row = cursor_row;
     *col = cursor_col;
 }
@@ -162,27 +171,22 @@ uint16_t tm_screen_get(int row, int col) {
     return cells[row][col].c;
 }
 
+// Colour 16: the colour os_peek_colour found under the cursor (version 6).
+static uint32_t peeked = 0xFF000000;
+
 static uint32_t colour(int index) {
+    if (index == 16) {
+        return peeked;
+    }
     return palette[index >= 2 && index <= 12 ? index : WHITE_COLOUR];
 }
 
-static void draw_cell(int row, int col, bool cursor) {
-    const cell_t* cell = &cells[row][col];
-    uint32_t      fg   = colour(cell->fg);
-    uint32_t      bg   = colour(cell->bg);
-    if (cell->bg < 2 || cell->bg > 12) {
-        bg = palette[BLACK_COLOUR];
-    }
-    if (((cell->style & REVERSE_STYLE) != 0) != cursor) {
-        uint32_t swap = fg;
-        fg            = bg;
-        bg            = swap;
-    }
-    const int x = col * TM_CELL_W;
-    const int y = row * TM_CELL_H;
-    pax_simple_rect(&fb, bg, x, y, TM_CELL_W, TM_CELL_H);
-    uint32_t c = cell->c;
-    if (cell->style & FONT3_STYLE) {
+// Draws one character cell at (x, y) in pixels: the background, the
+// glyph (from the text font, or from font 3 with FONT3_STYLE) and the
+// underline of emphasis.
+void tm_draw_glyph(pax_buf_t* buf, int x, int y, uint32_t c, int style, uint32_t fg, uint32_t bg) {
+    pax_simple_rect(buf, bg, x, y, TM_CELL_W, TM_CELL_H);
+    if (style & FONT3_STYLE) {
         // The 8 x 8 glyph stretched over the whole cell, so that lines
         // join the lines of the next cells. Each run of set pixels in a
         // glyph row is one rectangle.
@@ -202,7 +206,7 @@ static void draw_cell(int row, int col, bool cursor) {
                     }
                     const int x0 = x + gx * TM_CELL_W / 8;
                     const int x1 = x + end * TM_CELL_W / 8;
-                    pax_simple_rect(&fb, fg, x0, y0, x1 - x0, y1 - y0);
+                    pax_simple_rect(buf, fg, x0, y0, x1 - x0, y1 - y0);
                     gx = end;
                 }
             }
@@ -225,18 +229,55 @@ static void draw_cell(int row, int col, bool cursor) {
             text[2] = (char)(0x80 | (c & 0x3F));
             text[3] = '\0';
         }
-        pax_draw_text(&fb, fg, terminal_font, TERMINAL_FONT_HEIGHT, x + 1, y + 2, text);
+        pax_draw_text(buf, fg, terminal_font, TERMINAL_FONT_HEIGHT, x + 1, y + 2, text);
         // Bold: the glyph once more, one pixel to the right.
-        if (cell->style & BOLDFACE_STYLE) {
-            pax_draw_text(&fb, fg, terminal_font, TERMINAL_FONT_HEIGHT, x + 2, y + 2, text);
+        if (style & BOLDFACE_STYLE) {
+            pax_draw_text(buf, fg, terminal_font, TERMINAL_FONT_HEIGHT, x + 2, y + 2, text);
         }
     }
-    if (cell->style & EMPHASIS_STYLE) {
-        pax_simple_rect(&fb, fg, x, y + TM_CELL_H - 2, TM_CELL_W, 1);
+    if (style & EMPHASIS_STYLE) {
+        pax_simple_rect(buf, fg, x, y + TM_CELL_H - 2, TM_CELL_W, 1);
     }
 }
 
+static void draw_cell(int row, int col, bool cursor) {
+    const cell_t* cell = &cells[row][col];
+    uint32_t      fg   = colour(cell->fg);
+    uint32_t      bg   = colour(cell->bg);
+    if (cell->bg < 2 || cell->bg > 12) {
+        bg = palette[BLACK_COLOUR];
+    }
+    if (((cell->style & REVERSE_STYLE) != 0) != cursor) {
+        uint32_t swap = fg;
+        fg            = bg;
+        bg            = swap;
+    }
+    tm_draw_glyph(&fb, col * TM_CELL_W, row * TM_CELL_H, cell->c, cell->style, fg, bg);
+}
+
+pax_buf_t* tm_screen_buf(void) {
+    return &fb;
+}
+
+// Before drawing into the panel's picture: the panel driver may still be
+// copying the last one.
+void tm_screen_begin_draw(void) {
+    if (blit_pending) {
+        bsp_display_wait(UINT32_MAX);
+        blit_pending = false;
+    }
+}
+
+void tm_screen_present(void) {
+    bsp_display_blit(0, 0, h_res, v_res, pax_buf_get_pixels(&fb));
+    blit_pending = true;
+}
+
 void tm_screen_flush(bool show_cursor) {
+    if (tm_v6) {
+        tm_v6_flush(show_cursor);
+        return;
+    }
     if (cursor_shown_row >= 0) {
         dirty[cursor_shown_row] = true;
         cursor_shown_row        = -1;
@@ -249,10 +290,8 @@ void tm_screen_flush(bool show_cursor) {
         if (!dirty[r]) {
             continue;
         }
-        if (!any && blit_pending) {
-            // The panel driver may still be copying the last picture.
-            bsp_display_wait(UINT32_MAX);
-            blit_pending = false;
+        if (!any) {
+            tm_screen_begin_draw();
         }
         any = true;
         for (int c = 0; c < TM_COLS; c++) {
@@ -264,8 +303,7 @@ void tm_screen_flush(bool show_cursor) {
         cursor_shown_row = cursor_row;
     }
     if (any) {
-        bsp_display_blit(0, 0, h_res, v_res, pax_buf_get_pixels(&fb));
-        blit_pending = true;
+        tm_screen_present();
     }
 }
 
@@ -275,6 +313,10 @@ void tm_screen_flush(bool show_cursor) {
 // from Infocom's character graphics font.
 static void put_glyph(zchar c, bool font3) {
     const int style = current_style | (font3 ? FONT3_STYLE : 0);
+    if (tm_v6) {
+        tm_v6_glyph(c, style, colour(current_fg), colour(current_bg));
+        return;
+    }
     tm_screen_put(cursor_row, cursor_col, c, style, current_fg, current_bg);
     if (++cursor_col == TM_COLS) {
         if (cursor_row == TM_ROWS - 1) {
@@ -338,6 +380,10 @@ void os_display_string(const zchar* s) {
 
 void os_erase_area(int top, int left, int bottom, int right, int win) {
     (void)win;
+    if (tm_v6) {
+        tm_v6_fill(left - 1, top - 1, right - left + 1, bottom - top + 1, colour(current_bg));
+        return;
+    }
     top    = clamp(top - 1, 0, TM_ROWS - 1);
     bottom = clamp(bottom - 1, 0, TM_ROWS - 1);
     left   = clamp(left - 1, 0, TM_COLS - 1);
@@ -350,6 +396,10 @@ void os_erase_area(int top, int left, int bottom, int right, int win) {
 }
 
 void os_scroll_area(int top, int left, int bottom, int right, int units) {
+    if (tm_v6) {
+        tm_v6_scroll(left - 1, top - 1, right - left + 1, bottom - top + 1, units, colour(current_bg));
+        return;
+    }
     top    = clamp(top - 1, 0, TM_ROWS - 1);
     bottom = clamp(bottom - 1, 0, TM_ROWS - 1);
     left   = clamp(left - 1, 0, TM_COLS - 1);
@@ -376,8 +426,8 @@ void os_set_cursor(int row, int col) {
 
 int os_font_data(int font, int* height, int* width) {
     if (font == TEXT_FONT || font == FIXED_WIDTH_FONT || font == GRAPHICS_FONT) {
-        *height = 1;
-        *width  = 1;
+        *height = tm_screen_unit_h();
+        *width  = tm_screen_unit_w();
         return 1;
     }
     // No picture font (font 2): no story uses it.
@@ -396,12 +446,23 @@ int os_get_text_style(void) {
     return current_style;
 }
 
+static bool valid_colour(int c) {
+    return (c >= 2 && c <= 12) || (c == 16 && tm_v6);
+}
+
 void os_set_colour(int fg, int bg) {
-    current_fg = fg >= 2 && fg <= 12 ? fg : z_header.default_foreground;
-    current_bg = bg >= 2 && bg <= 12 ? bg : z_header.default_background;
+    current_fg = valid_colour(fg) ? fg : z_header.default_foreground;
+    current_bg = valid_colour(bg) ? bg : z_header.default_background;
 }
 
 int os_peek_colour(void) {
+    if (tm_v6) {
+        // The pixel under the cursor, as colour 16 (Frotz's extension:
+        // colours above 15 are the front end's own).
+        const uint16_t p = tm_v6_peek();
+        peeked = 0xFF000000 | (uint32_t)(p >> 11 << 3) << 16 | (uint32_t)((p >> 5 & 63) << 2) << 8 | (uint32_t)(p & 31) << 3;
+        return 16;
+    }
     return cells[cursor_row][cursor_col].bg;
 }
 
@@ -428,7 +489,19 @@ int os_from_true_colour(zword colour) {
 
 int os_char_width(zchar c) {
     (void)c;
-    return 1;
+    return tm_screen_unit_w();
+}
+
+int tm_screen_unit_w(void) {
+    return tm_v6 ? TM_CELL_W : 1;
+}
+
+int tm_screen_unit_h(void) {
+    return tm_v6 ? TM_CELL_H : 1;
+}
+
+int tm_screen_width(void) {
+    return tm_v6 ? TM_V6_WIDTH : TM_COLS;
 }
 
 int os_string_width(const zchar* s) {
@@ -459,15 +532,16 @@ void os_reset_screen(void) {
     os_set_text_style(0);
 }
 
-// No pictures yet (Zork Zero, Arthur, Shogun and Journey have them).
+// Pictures: Infocom's .MG1 files of the version 6 stories (tm_pictures.c).
 int os_picture_data(int picture, int* height, int* width) {
-    (void)picture;
     *height = 0;
     *width  = 0;
-    return 0;
+    return tm_v6 && tm_pictures_data(picture, height, width);
 }
 
 void os_draw_picture(int picture, int y, int x) {
-    (void)picture, (void)y, (void)x;
+    if (tm_v6) {
+        tm_pictures_draw(picture, y, x);
+    }
 }
 

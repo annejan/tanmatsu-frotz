@@ -17,7 +17,9 @@ source file say which file is under which.
    ports say so in their SPDX header: sdlog and audio_out are
    BSD-2-Clause, crashlog and terminal_font are MIT. The table of
    Infocom's graphics font in components/frotz/port/tm_font3.c is Frotz's
-   own (GPL-2.0-or-later).
+   own, and the picture decoder in components/frotz/port/tm_pictures.c is
+   from Frotz's X11 front end, copyright Daniel Schepler (both
+   GPL-2.0-or-later).
 
 3. The glyphs in components/frotz/port/terminal_font.c are from GNU
    Unifont, copyright Roman Czyborra, Paul Hardy and the Unifont

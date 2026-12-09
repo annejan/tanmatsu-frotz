@@ -15,7 +15,9 @@ set(port_srcs
     port/sdlog.c
     port/tm_blorb.c
     port/tm_font3.c
+    port/tm_pictures.c
     port/tm_sound.c
+    port/tm_v6.c
     port/audio_out.c
     port/stb_vorbis.c
     port/terminal_font.c
