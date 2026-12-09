@@ -11,7 +11,7 @@ the games were written for. Zork Zero and the other version 6 games show
 their pictures, Blorb files play their sound effects and music, and
 Beyond Zork draws its map.
 
-Version 0.1.0 is [released](https://github.com/annejan/tanmatsu-frotz/releases/tag/v0.1.0)
+Version 0.2.0 is [released](https://github.com/annejan/tanmatsu-frotz/releases/tag/v0.2.0)
 and [offered to the app repository](https://github.com/Nicolai-Electronics/app-repository/pull/263).
 
 ## Stories
