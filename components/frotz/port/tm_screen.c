@@ -455,10 +455,6 @@ bool os_repaint_window(int win, int ypos_old, int ypos_new, int xpos, int ysize,
     return FALSE;
 }
 
-void os_beep(int volume) {
-    (void)volume;
-}
-
 void os_reset_screen(void) {
     os_set_text_style(0);
 }
@@ -475,11 +471,3 @@ void os_draw_picture(int picture, int y, int x) {
     (void)picture, (void)y, (void)x;
 }
 
-// No sound.
-void os_init_sound(void) {}
-void os_prepare_sample(int number) { (void)number; }
-void os_finish_with_sample(int number) { (void)number; }
-void os_start_sample(int number, int volume, int repeats, zword eos) {
-    (void)number, (void)volume, (void)repeats, (void)eos;
-}
-void os_stop_sample(int number) { (void)number; }

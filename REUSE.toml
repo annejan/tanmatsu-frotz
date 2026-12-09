@@ -66,3 +66,12 @@ path = "components/frotz/frotz/**"
 precedence = "closest"
 SPDX-FileCopyrightText = "1995-2025 Stefan Jokisch, David Griffith and the Frotz contributors"
 SPDX-License-Identifier = "GPL-2.0-or-later"
+
+# stb_vorbis, the Ogg Vorbis decoder: https://github.com/nothings/stb
+# The end of the file gives the choice: the MIT licence or the public domain
+# (the Unlicense).
+[[annotations]]
+path = "components/frotz/port/stb_vorbis.c"
+precedence = "override"
+SPDX-FileCopyrightText = "2017 Sean Barrett"
+SPDX-License-Identifier = "MIT OR Unlicense"

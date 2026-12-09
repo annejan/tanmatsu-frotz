@@ -14,12 +14,18 @@ source file say which file is under which.
 2. The Tanmatsu front end (main, components/frotz/port, the build files
    and tools) is copyright (c) 2026 Anne Jan Brouwer, under the GNU General
    Public License, version 2 or later. Files shared with other Tanmatsu
-   ports say so in their SPDX header: sdlog is BSD-2-Clause, crashlog and
-   terminal_font are MIT.
+   ports say so in their SPDX header: sdlog and audio_out are
+   BSD-2-Clause, crashlog and terminal_font are MIT. The table of
+   Infocom's graphics font in components/frotz/port/tm_font3.c is Frotz's
+   own (GPL-2.0-or-later).
 
 3. The glyphs in components/frotz/port/terminal_font.c are from GNU
    Unifont, copyright Roman Czyborra, Paul Hardy and the Unifont
    contributors, under the SIL Open Font License 1.1.
+
+4. components/frotz/port/stb_vorbis.c, the Ogg Vorbis decoder, is by Sean
+   Barrett (https://github.com/nothings/stb), under the MIT licence or the
+   Unlicense, as you choose.
 
 The app is the GPL-2.0-or-later program as a whole. It does not contain
 any story files. Use your own copy of the games (Infocom's games are sold

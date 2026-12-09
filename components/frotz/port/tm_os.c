@@ -19,6 +19,8 @@
 #include "freertos/task.h"
 #include "frotz.h"
 #include "frotz_tanmatsu.h"
+#include "tm_blorb.h"
+#include "tm_sound.h"
 #include "sdlog.h"
 
 static const char TAG[] = "frotz";
@@ -164,8 +166,12 @@ void os_init_screen(void) {
         z_header.config |= CONFIG_BOLDFACE | CONFIG_EMPHASIS | CONFIG_FIXED | CONFIG_TIMEDINPUT;
     }
     if (z_header.version >= V5) {
-        // No pictures, no mouse, no sound, no menus.
-        z_header.flags &= ~(GRAPHICS_FLAG | MOUSE_FLAG | SOUND_FLAG | MENU_FLAG);
+        // No pictures, no mouse, no menus. Sound if the story asked for it
+        // and has a Blorb file (init_sound runs before this).
+        z_header.flags &= ~(GRAPHICS_FLAG | MOUSE_FLAG | MENU_FLAG);
+        if (!f_setup.sound || tm_blorb_map == NULL) {
+            z_header.flags &= ~SOUND_FLAG;
+        }
         if (f_setup.undo_slots == 0) {
             z_header.flags &= ~UNDO_FLAG;
         }
@@ -245,6 +251,10 @@ void os_fatal(const char* format, ...) {
 // the idle task (its watchdog).
 void os_tick(void) {
     static uint32_t count;
+    // A sample has played to its end: the story's routine for that.
+    if (tm_sound_take_ended()) {
+        end_of_sound();
+    }
     if ((++count & 0xFFFF) == 0) {
         vTaskDelay(1);
     }
