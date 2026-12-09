@@ -3,7 +3,8 @@
 //
 // The list of stories: every Z-machine story file in /sd/frotz and in the
 // folders inside it, found by its header and not by its name (Infocom's
-// files end in .DAT, .ZIP or nothing at all). The last story played is
+// files end in .DAT, .ZIP or nothing at all), and Blorb files that hold
+// a story. The last story played is
 // remembered in NVS and selected first.
 
 #include <dirent.h>
@@ -16,6 +17,7 @@
 #include "frotz.h"
 #include "frotz_tanmatsu.h"
 #include "nvs.h"
+#include "tm_blorb.h"
 
 static const char TAG[] = "picker";
 
@@ -27,6 +29,7 @@ typedef struct {
     int  version;
     int  release;
     char serial[7];
+    int  interpreter;  // INTERP_MSDOS or INTERP_AMIGA
 } story_t;
 
 static story_t* stories;
@@ -54,10 +57,16 @@ static bool read_header(const char* path, story_t* story) {
     if (fp == NULL) {
         return false;
     }
+    // A Blorb file holds the story in a chunk of its own.
+    long start = tm_blorb_zcode_offset(fp);
+    if (start < 0) {
+        start = 0;
+    }
+    fseek(fp, 0, SEEK_END);
+    long size = ftell(fp) - start;
+    fseek(fp, start, SEEK_SET);
     unsigned char header[64];
     size_t        got = fread(header, 1, sizeof(header), fp);
-    fseek(fp, 0, SEEK_END);
-    long size = ftell(fp);
     fclose(fp);
     if (got != sizeof(header) || header[0] < 1 || header[0] > 8) {
         return false;
@@ -172,8 +181,37 @@ static int last_index(void) {
     return 0;
 }
 
+// The computer a story is told it runs on, per story (release and serial):
+// the IBM PC unless the player chose the Amiga.
+static void machine_key(const story_t* story, char* key, size_t size) {
+    snprintf(key, size, "m%d.%s", story->release, story->serial);
+}
+
+static int load_machine(const story_t* story) {
+    char         key[16];
+    uint8_t      value = 0;
+    nvs_handle_t nvs;
+    machine_key(story, key, sizeof(key));
+    if (nvs_open("frotz", NVS_READONLY, &nvs) == ESP_OK) {
+        nvs_get_u8(nvs, key, &value);
+        nvs_close(nvs);
+    }
+    return value == INTERP_AMIGA ? INTERP_AMIGA : INTERP_MSDOS;
+}
+
+static void save_machine(const story_t* story) {
+    char         key[16];
+    nvs_handle_t nvs;
+    machine_key(story, key, sizeof(key));
+    if (nvs_open("frotz", NVS_READWRITE, &nvs) == ESP_OK) {
+        nvs_set_u8(nvs, key, (uint8_t)story->interpreter);
+        nvs_commit(nvs);
+        nvs_close(nvs);
+    }
+}
+
 #define LIST_TOP  3
-#define LIST_ROWS (TM_ROWS - LIST_TOP - 3)
+#define LIST_ROWS (TM_ROWS - LIST_TOP - 4)
 
 static void draw(int selected, int first) {
     tm_screen_clear();
@@ -188,8 +226,9 @@ static void draw(int selected, int first) {
         const bool     sel   = first + i == selected;
         char           line[TM_COLS + 1];
         const char*    name  = strrchr(story->path, '/') + 1;
-        snprintf(line, sizeof(line), " %-52.52s %-12.12s v%d r%d ", story->title,
-                 strcmp(story->title, name) == 0 ? "" : name, story->version, story->release);
+        snprintf(line, sizeof(line), " %-44.44s %-12.12s %-6s v%d r%d ", story->title,
+                 strcmp(story->title, name) == 0 ? "" : name,
+                 story->interpreter == INTERP_AMIGA ? "Amiga" : "IBM PC", story->version, story->release);
         int style = sel ? REVERSE_STYLE : 0;
         if (sel) {
             for (int c = 1; c < TM_COLS - 1; c++) {
@@ -198,7 +237,9 @@ static void draw(int selected, int first) {
         }
         tm_screen_text(LIST_TOP + i, 1, line, style, WHITE_COLOUR, BLACK_COLOUR);
     }
-    tm_screen_text(TM_ROWS - 2, 2, "Up and Down choose, Enter starts, Esc goes back to the launcher.", 0,
+    tm_screen_text(TM_ROWS - 3, 2, "Up and Down choose, Enter starts, Esc goes back to the launcher.", 0,
+                   MEDIUMGREY_COLOUR, BLACK_COLOUR);
+    tm_screen_text(TM_ROWS - 2, 2, "Left and Right: the computer the story thinks it runs on (IBM PC or Amiga).", 0,
                    MEDIUMGREY_COLOUR, BLACK_COLOUR);
     tm_screen_flush(false);
 }
@@ -228,6 +269,9 @@ const char* tm_pick_story(void) {
         return NULL;
     }
     qsort(stories, story_count, sizeof(story_t), by_title);
+    for (int i = 0; i < story_count; i++) {
+        stories[i].interpreter = load_machine(&stories[i]);
+    }
 
     int selected = last_index();
     int first    = selected >= LIST_ROWS ? selected - LIST_ROWS + 1 : 0;
@@ -242,8 +286,13 @@ const char* tm_pick_story(void) {
             selected = selected > LIST_ROWS ? selected - LIST_ROWS : 0;
         } else if (key == TM_KEY_PAGE_DOWN) {
             selected = selected + LIST_ROWS < story_count ? selected + LIST_ROWS : story_count - 1;
+        } else if (key == ZC_ARROW_LEFT || key == ZC_ARROW_RIGHT) {
+            story_t* story     = &stories[selected];
+            story->interpreter = story->interpreter == INTERP_AMIGA ? INTERP_MSDOS : INTERP_AMIGA;
+            save_machine(story);
         } else if (key == ZC_RETURN || key == ' ') {
             remember(stories[selected].path);
+            tm_interpreter_number = stories[selected].interpreter;
             return stories[selected].path;
         } else if (key == ZC_ESCAPE) {
             return NULL;

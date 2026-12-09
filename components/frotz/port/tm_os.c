@@ -24,6 +24,7 @@
 static const char TAG[] = "frotz";
 
 char tm_story_folder[128];
+int  tm_interpreter_number = INTERP_MSDOS;
 
 // Not in frotz.h: main.c declares them itself.
 void init_memory(void);
@@ -187,11 +188,12 @@ void os_init_screen(void) {
     z_header.font_width    = 1;
     z_header.font_height   = 1;
 
-    // The interpreter number (standard 1.1, 11.1.3): the IBM PC. Frotz's
+    // The interpreter number (standard 1.1, 11.1.3): the computer the story
+    // thinks it runs on, chosen per story in the list (picker.c). Frotz's
     // other front ends say DECSystem-20, and Beyond Zork then asks whether
     // the terminal is a VT220. Frotz sets its own for the version 6 games.
     if (f_setup.interpreter_number == INTERP_DEFAULT) {
-        z_header.interpreter_number = INTERP_MSDOS;
+        z_header.interpreter_number = tm_interpreter_number;
     } else {
         z_header.interpreter_number = f_setup.interpreter_number;
     }
@@ -237,24 +239,6 @@ void os_fatal(const char* format, ...) {
         return;
     }
     tm_fatal(text);
-}
-
-FILE* os_load_story(void) {
-    FILE* fp = fopen(f_setup.story_file, "rb");
-    if (fp != NULL) {
-        // The story is read once into memory; a big buffer reads it in a
-        // few large blocks from the card.
-        setvbuf(fp, NULL, _IOFBF, 16384);
-    }
-    return fp;
-}
-
-int os_storyfile_seek(FILE* fp, long offset, int whence) {
-    return fseek(fp, offset, whence);
-}
-
-int os_storyfile_tell(FILE* fp) {
-    return (int)ftell(fp);
 }
 
 // Called often while a story runs. A long computation must not starve

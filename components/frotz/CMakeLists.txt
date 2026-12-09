@@ -8,11 +8,13 @@ if(NOT EXISTS ${FROTZ}/common/frotz.h)
     message(FATAL_ERROR "Frotz is missing. Run: git submodule update --init")
 endif()
 
-file(GLOB core_srcs ${FROTZ}/common/*.c)
+file(GLOB core_srcs ${FROTZ}/common/*.c ${FROTZ}/blorb/blorblib.c)
 set(port_srcs
     port/crashlog.c
     port/picker.c
     port/sdlog.c
+    port/tm_blorb.c
+    port/tm_font3.c
     port/terminal_font.c
     port/tm_input.c
     port/tm_os.c
@@ -22,13 +24,13 @@ set(port_srcs
 idf_component_register(
     SRCS ${port_srcs} ${core_srcs}
     INCLUDE_DIRS port
-    PRIV_INCLUDE_DIRS ${FROTZ}/common port/gen
+    PRIV_INCLUDE_DIRS ${FROTZ}/common ${FROTZ}/blorb port/gen
     REQUIRES badge-bsp pax-gfx
     PRIV_REQUIRES esp_system nvs_flash bootloader_support
 )
 
-# Unicode characters (zchar is 16 bits), no Blorb files and no sound yet.
-target_compile_definitions(${COMPONENT_LIB} PRIVATE USE_UTF8 NO_BLORB NO_SOUND)
+# Unicode characters (zchar is 16 bits); no sound yet.
+target_compile_definitions(${COMPONENT_LIB} PRIVATE USE_UTF8 NO_SOUND)
 target_compile_options(${COMPONENT_LIB} PRIVATE
     -include ${CMAKE_CURRENT_LIST_DIR}/port/frotz_prefix.h -O2
     # Names and lines are cut to fit on purpose.

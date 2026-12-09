@@ -37,6 +37,8 @@ void     tm_screen_text(int row, int col, const char* utf8, int style, int fg, i
 void     tm_screen_set_cursor(int row, int col);
 void     tm_screen_get_cursor(int* row, int* col);
 uint16_t tm_screen_get(int row, int col);
+// One cell, for tests: the character, style bits (0x40: font 3) and colours.
+void     tm_screen_get_cell(int row, int col, uint16_t* c, int* style, int* fg, int* bg);
 
 void     tm_input_init(void);
 // Waits for a key: a Unicode character or a ZC_* code. timeout_ms < 0
@@ -53,6 +55,10 @@ void tm_run_story(const char* path) __attribute__((noreturn));
 
 // The folder of the running story: saved games go there.
 extern char tm_story_folder[128];
+
+// The computer the story is told it runs on: INTERP_MSDOS (the IBM PC,
+// the default) or INTERP_AMIGA (frotz.h).
+extern int tm_interpreter_number;
 
 // Back to the launcher (the power button).
 void tm_leave(void) __attribute__((noreturn));

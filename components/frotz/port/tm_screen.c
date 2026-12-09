@@ -16,8 +16,13 @@
 #include "pax_gfx.h"
 #include "pax_text.h"
 #include "terminal_font.h"
+#include "tm_font3.h"
 
 static const char TAG[] = "screen";
+
+// A cell in Infocom's character graphics font (font 3): a style bit that
+// the Z-machine does not use.
+#define FONT3_STYLE 0x40
 
 typedef struct {
     uint16_t c;
@@ -31,6 +36,7 @@ static bool      dirty[TM_ROWS];
 static int       cursor_row, cursor_col;
 static int       cursor_shown_row = -1;
 static int       current_style;
+static int       current_font = TEXT_FONT;
 static int       current_fg = WHITE_COLOUR;
 static int       current_bg = BLACK_COLOUR;
 static pax_buf_t fb;
@@ -141,6 +147,14 @@ void tm_screen_get_cursor(int* row, int* col) {
     *col = cursor_col;
 }
 
+void tm_screen_get_cell(int row, int col, uint16_t* c, int* style, int* fg, int* bg) {
+    const cell_t* cell = &cells[row][col];
+    *c                 = cell->c;
+    *style             = cell->style;
+    *fg                = cell->fg;
+    *bg                = cell->bg;
+}
+
 uint16_t tm_screen_get(int row, int col) {
     if (row < 0 || row >= TM_ROWS || col < 0 || col >= TM_COLS) {
         return ' ';
@@ -168,7 +182,32 @@ static void draw_cell(int row, int col, bool cursor) {
     const int y = row * TM_CELL_H;
     pax_simple_rect(&fb, bg, x, y, TM_CELL_W, TM_CELL_H);
     uint32_t c = cell->c;
-    if (c != ' ') {
+    if (cell->style & FONT3_STYLE) {
+        // The 8 x 8 glyph stretched over the whole cell, so that lines
+        // join the lines of the next cells. Each run of set pixels in a
+        // glyph row is one rectangle.
+        if (c >= 32 && c <= 126) {
+            const uint8_t* glyph = tm_font3[c - 32];
+            for (int gy = 0; gy < 8; gy++) {
+                const int y0 = y + gy * TM_CELL_H / 8;
+                const int y1 = y + (gy + 1) * TM_CELL_H / 8;
+                for (int gx = 0; gx < 8;) {
+                    if (!(glyph[gy] & (0x80 >> gx))) {
+                        gx++;
+                        continue;
+                    }
+                    int end = gx;
+                    while (end < 8 && (glyph[gy] & (0x80 >> end))) {
+                        end++;
+                    }
+                    const int x0 = x + gx * TM_CELL_W / 8;
+                    const int x1 = x + end * TM_CELL_W / 8;
+                    pax_simple_rect(&fb, fg, x0, y0, x1 - x0, y1 - y0);
+                    gx = end;
+                }
+            }
+        }
+    } else if (c != ' ') {
         if (!terminal_font_has_glyph(c)) {
             c = '?';
         }
@@ -232,8 +271,11 @@ void tm_screen_flush(bool show_cursor) {
 
 // Frotz's output functions. Rows and columns are counted from 1.
 
-static void put_char(zchar c) {
-    tm_screen_put(cursor_row, cursor_col, c, current_style, current_fg, current_bg);
+// Puts a character at the cursor and moves the cursor on. font3: draw it
+// from Infocom's character graphics font.
+static void put_glyph(zchar c, bool font3) {
+    const int style = current_style | (font3 ? FONT3_STYLE : 0);
+    tm_screen_put(cursor_row, cursor_col, c, style, current_fg, current_bg);
     if (++cursor_col == TM_COLS) {
         if (cursor_row == TM_ROWS - 1) {
             cursor_col--;
@@ -242,6 +284,10 @@ static void put_char(zchar c) {
             cursor_col = 0;
         }
     }
+}
+
+static void put_char(zchar c) {
+    put_glyph(c, false);
 }
 
 // The IBM PC's box-drawing characters 0xB0 to 0xDF (code page 437).
@@ -255,7 +301,11 @@ static const zchar cp437_boxes[48] = {
 
 void os_display_char(zchar c) {
     if (story_id == BEYOND_ZORK && z_header.interpreter_number == INTERP_MSDOS && c >= 0xB0 && c <= 0xDF) {
+        // Also in font 3: as an IBM PC, Beyond Zork selects font 3 and
+        // still sends these.
         put_char(cp437_boxes[c - 0xB0]);
+    } else if (current_font == GRAPHICS_FONT) {
+        put_glyph(c >= 32 && c <= 126 ? c : ' ', true);
     } else if (c == ZC_GAP) {
         put_char(' ');
         put_char(' ');
@@ -277,7 +327,7 @@ void os_display_string(const zchar* s) {
     zchar c;
     while ((c = *s++) != 0) {
         if (c == ZC_NEW_FONT) {
-            s++;
+            os_set_font(*s++);
         } else if (c == ZC_NEW_STYLE) {
             os_set_text_style(*s++);
         } else {
@@ -325,18 +375,17 @@ void os_set_cursor(int row, int col) {
 }
 
 int os_font_data(int font, int* height, int* width) {
-    if (font == TEXT_FONT || font == FIXED_WIDTH_FONT) {
+    if (font == TEXT_FONT || font == FIXED_WIDTH_FONT || font == GRAPHICS_FONT) {
         *height = 1;
         *width  = 1;
         return 1;
     }
-    // No picture font and no character graphics font (Beyond Zork then
-    // draws its map with plain characters).
+    // No picture font (font 2): no story uses it.
     return 0;
 }
 
 void os_set_font(int font) {
-    (void)font;
+    current_font = font;
 }
 
 void os_set_text_style(int style) {
