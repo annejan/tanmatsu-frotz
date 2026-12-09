@@ -67,7 +67,7 @@ badgelink:
 
 .PHONY: install
 install: build install-metadata
-	cd badgelink/tools; ./badgelink.sh appfs upload $(APP_SLUG) "$(APP_TITLE)" $(APP_REVISION) ../../$(BUILD)/application.bin
+	cd badgelink/tools; ./badgelink.sh --chunk-timeout 5 appfs upload $(APP_SLUG) "$(APP_TITLE)" $(APP_REVISION) ../../$(BUILD)/application.bin
 
 .PHONY: install-metadata
 install-metadata:
