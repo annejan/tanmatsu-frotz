@@ -9,6 +9,9 @@ Inform.
 The text uses the whole panel: 80 columns and 24 rows, as on the terminals
 the games were written for.
 
+Version 0.1.0 is [released](https://github.com/annejan/tanmatsu-frotz/releases/tag/v0.1.0)
+and [offered to the app repository](https://github.com/Nicolai-Electronics/app-repository/pull/263).
+
 ## Stories
 
 The app does not contain any stories. Copy the story files to the folder
