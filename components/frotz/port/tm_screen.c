@@ -1,0 +1,425 @@
+// SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// The screen: Frotz's output functions (os_display_char and the others in
+// frotz.h) write into a grid of cells, as in Frotz's dumb front end
+// (src/dumb/doutput.c). tm_screen_flush() draws the rows that changed into
+// a picture of the whole panel and sends it to the panel. Frotz calls it
+// through the input functions, before it waits for a key.
+
+#include <string.h>
+
+#include "bsp/display.h"
+#include "esp_log.h"
+#include "frotz.h"
+#include "frotz_tanmatsu.h"
+#include "pax_gfx.h"
+#include "pax_text.h"
+#include "terminal_font.h"
+
+static const char TAG[] = "screen";
+
+typedef struct {
+    uint16_t c;
+    uint8_t  style;
+    uint8_t  fg;
+    uint8_t  bg;
+} cell_t;
+
+static cell_t    cells[TM_ROWS][TM_COLS];
+static bool      dirty[TM_ROWS];
+static int       cursor_row, cursor_col;
+static int       cursor_shown_row = -1;
+static int       current_style;
+static int       current_fg = WHITE_COLOUR;
+static int       current_bg = BLACK_COLOUR;
+static pax_buf_t fb;
+static size_t    h_res, v_res;
+static bool      blit_pending;
+
+// The Z-machine colours 2 to 12 (Z-machine standard 1.1, section 8.3.1),
+// as the panel shows them. White is a little grey: white text on black is
+// hard to read for long.
+static const uint32_t palette[13] = {
+    0xFF000000, 0xFF000000,
+    0xFF000000,  // 2 black
+    0xFFE84040,  // 3 red
+    0xFF40D040,  // 4 green
+    0xFFE8E040,  // 5 yellow
+    0xFF4878E0,  // 6 blue
+    0xFFE040E0,  // 7 magenta
+    0xFF40E0E0,  // 8 cyan
+    0xFFE0E0D8,  // 9 white
+    0xFFB0B0B0,  // 10 light grey
+    0xFF888888,  // 11 medium grey
+    0xFF585858,  // 12 dark grey
+};
+
+// The same colours as 15-bit values, for @set_true_colour (standard 1.1,
+// section 8.3.7).
+static const zword true_colours[13] = {
+    0, 0, 0x0000, 0x001D, 0x0340, 0x03BD, 0x59A0, 0x7C1F, 0x77A0, 0x7FFF, 0x5AD6, 0x4631, 0x2D6B,
+};
+
+static int clamp(int value, int low, int high) {
+    return value < low ? low : value > high ? high : value;
+}
+
+bool tm_screen_init(void) {
+    bsp_display_color_format_t format = 0;
+    bsp_display_endianness_t   endian = 0;
+    if (bsp_display_get_parameters(&h_res, &v_res, &format, &endian) != ESP_OK) {
+        return false;
+    }
+    pax_buf_init(&fb, NULL, h_res, v_res, PAX_BUF_16_565RGB);
+    pax_buf_reversed(&fb, endian == BSP_DISPLAY_ENDIAN_BIG);
+    switch (bsp_display_get_default_rotation()) {
+        case BSP_DISPLAY_ROTATION_90:
+            pax_buf_set_orientation(&fb, PAX_O_ROT_CCW);
+            break;
+        case BSP_DISPLAY_ROTATION_180:
+            pax_buf_set_orientation(&fb, PAX_O_ROT_HALF);
+            break;
+        case BSP_DISPLAY_ROTATION_270:
+            pax_buf_set_orientation(&fb, PAX_O_ROT_CW);
+            break;
+        default:
+            break;
+    }
+    ESP_LOGI(TAG, "panel %ux%u, picture %dx%d", (unsigned)h_res, (unsigned)v_res, pax_buf_get_width(&fb),
+             pax_buf_get_height(&fb));
+    pax_background(&fb, palette[BLACK_COLOUR]);
+    tm_screen_clear();
+    return true;
+}
+
+void tm_screen_clear(void) {
+    for (int r = 0; r < TM_ROWS; r++) {
+        for (int c = 0; c < TM_COLS; c++) {
+            cells[r][c] = (cell_t){' ', 0, WHITE_COLOUR, BLACK_COLOUR};
+        }
+        dirty[r] = true;
+    }
+    cursor_row = cursor_col = 0;
+}
+
+void tm_screen_put(int row, int col, uint16_t c, int style, int fg, int bg) {
+    if (row < 0 || row >= TM_ROWS || col < 0 || col >= TM_COLS) {
+        return;
+    }
+    cell_t cell = {c, (uint8_t)style, (uint8_t)fg, (uint8_t)bg};
+    if (memcmp(&cells[row][col], &cell, sizeof(cell)) != 0) {
+        cells[row][col] = cell;
+        dirty[row]      = true;
+    }
+}
+
+// Writes UTF-8 text from (row, col) on; text past the end of the row is
+// cut off.
+void tm_screen_text(int row, int col, const char* utf8, int style, int fg, int bg) {
+    const unsigned char* p = (const unsigned char*)utf8;
+    while (*p != '\0' && col < TM_COLS) {
+        uint32_t cp = *p++;
+        if (cp >= 0xC0) {
+            int more = cp >= 0xF0 ? 3 : cp >= 0xE0 ? 2 : 1;
+            cp &= 0x3F >> more;
+            while (more-- > 0 && (*p & 0xC0) == 0x80) {
+                cp = (cp << 6) | (*p++ & 0x3F);
+            }
+        }
+        tm_screen_put(row, col++, cp > 0xFFFF ? '?' : (uint16_t)cp, style, fg, bg);
+    }
+}
+
+void tm_screen_set_cursor(int row, int col) {
+    cursor_row = clamp(row, 0, TM_ROWS - 1);
+    cursor_col = clamp(col, 0, TM_COLS - 1);
+}
+
+void tm_screen_get_cursor(int* row, int* col) {
+    *row = cursor_row;
+    *col = cursor_col;
+}
+
+uint16_t tm_screen_get(int row, int col) {
+    if (row < 0 || row >= TM_ROWS || col < 0 || col >= TM_COLS) {
+        return ' ';
+    }
+    return cells[row][col].c;
+}
+
+static uint32_t colour(int index) {
+    return palette[index >= 2 && index <= 12 ? index : WHITE_COLOUR];
+}
+
+static void draw_cell(int row, int col, bool cursor) {
+    const cell_t* cell = &cells[row][col];
+    uint32_t      fg   = colour(cell->fg);
+    uint32_t      bg   = colour(cell->bg);
+    if (cell->bg < 2 || cell->bg > 12) {
+        bg = palette[BLACK_COLOUR];
+    }
+    if (((cell->style & REVERSE_STYLE) != 0) != cursor) {
+        uint32_t swap = fg;
+        fg            = bg;
+        bg            = swap;
+    }
+    const int x = col * TM_CELL_W;
+    const int y = row * TM_CELL_H;
+    pax_simple_rect(&fb, bg, x, y, TM_CELL_W, TM_CELL_H);
+    uint32_t c = cell->c;
+    if (c != ' ') {
+        if (!terminal_font_has_glyph(c)) {
+            c = '?';
+        }
+        char text[4];
+        if (c < 0x80) {
+            text[0] = (char)c;
+            text[1] = '\0';
+        } else if (c < 0x800) {
+            text[0] = (char)(0xC0 | (c >> 6));
+            text[1] = (char)(0x80 | (c & 0x3F));
+            text[2] = '\0';
+        } else {
+            text[0] = (char)(0xE0 | (c >> 12));
+            text[1] = (char)(0x80 | ((c >> 6) & 0x3F));
+            text[2] = (char)(0x80 | (c & 0x3F));
+            text[3] = '\0';
+        }
+        pax_draw_text(&fb, fg, terminal_font, TERMINAL_FONT_HEIGHT, x + 1, y + 2, text);
+        // Bold: the glyph once more, one pixel to the right.
+        if (cell->style & BOLDFACE_STYLE) {
+            pax_draw_text(&fb, fg, terminal_font, TERMINAL_FONT_HEIGHT, x + 2, y + 2, text);
+        }
+    }
+    if (cell->style & EMPHASIS_STYLE) {
+        pax_simple_rect(&fb, fg, x, y + TM_CELL_H - 2, TM_CELL_W, 1);
+    }
+}
+
+void tm_screen_flush(bool show_cursor) {
+    if (cursor_shown_row >= 0) {
+        dirty[cursor_shown_row] = true;
+        cursor_shown_row        = -1;
+    }
+    if (show_cursor) {
+        dirty[cursor_row] = true;
+    }
+    bool any = false;
+    for (int r = 0; r < TM_ROWS; r++) {
+        if (!dirty[r]) {
+            continue;
+        }
+        if (!any && blit_pending) {
+            // The panel driver may still be copying the last picture.
+            bsp_display_wait(UINT32_MAX);
+            blit_pending = false;
+        }
+        any = true;
+        for (int c = 0; c < TM_COLS; c++) {
+            draw_cell(r, c, show_cursor && r == cursor_row && c == cursor_col);
+        }
+        dirty[r] = false;
+    }
+    if (show_cursor) {
+        cursor_shown_row = cursor_row;
+    }
+    if (any) {
+        bsp_display_blit(0, 0, h_res, v_res, pax_buf_get_pixels(&fb));
+        blit_pending = true;
+    }
+}
+
+// Frotz's output functions. Rows and columns are counted from 1.
+
+static void put_char(zchar c) {
+    tm_screen_put(cursor_row, cursor_col, c, current_style, current_fg, current_bg);
+    if (++cursor_col == TM_COLS) {
+        if (cursor_row == TM_ROWS - 1) {
+            cursor_col--;
+        } else {
+            cursor_row++;
+            cursor_col = 0;
+        }
+    }
+}
+
+void os_display_char(zchar c) {
+    if (c == ZC_GAP) {
+        put_char(' ');
+        put_char(' ');
+    } else if (c == ZC_INDENT) {
+        put_char(' ');
+        put_char(' ');
+        put_char(' ');
+    } else if (c >= 24 && c <= 27) {
+        // The IBM PC's arrows (the port reports an IBM PC, tm_os.c): Beyond
+        // Zork prints them in "Use the up and down keys".
+        static const zchar arrows[4] = {0x2191, 0x2193, 0x2192, 0x2190};
+        put_char(arrows[c - 24]);
+    } else if (c >= 32 && c != 127 && !(c >= 0x80 && c < ZC_LATIN1_MIN)) {
+        put_char(c);
+    }
+}
+
+void os_display_string(const zchar* s) {
+    zchar c;
+    while ((c = *s++) != 0) {
+        if (c == ZC_NEW_FONT) {
+            s++;
+        } else if (c == ZC_NEW_STYLE) {
+            os_set_text_style(*s++);
+        } else {
+            os_display_char(c);
+        }
+    }
+}
+
+void os_erase_area(int top, int left, int bottom, int right, int win) {
+    (void)win;
+    top    = clamp(top - 1, 0, TM_ROWS - 1);
+    bottom = clamp(bottom - 1, 0, TM_ROWS - 1);
+    left   = clamp(left - 1, 0, TM_COLS - 1);
+    right  = clamp(right - 1, 0, TM_COLS - 1);
+    for (int r = top; r <= bottom; r++) {
+        for (int c = left; c <= right; c++) {
+            tm_screen_put(r, c, ' ', current_style, current_fg, current_bg);
+        }
+    }
+}
+
+void os_scroll_area(int top, int left, int bottom, int right, int units) {
+    top    = clamp(top - 1, 0, TM_ROWS - 1);
+    bottom = clamp(bottom - 1, 0, TM_ROWS - 1);
+    left   = clamp(left - 1, 0, TM_COLS - 1);
+    right  = clamp(right - 1, 0, TM_COLS - 1);
+    const size_t width = (size_t)(right - left + 1) * sizeof(cell_t);
+    if (units > 0) {
+        for (int r = top; r <= bottom - units; r++) {
+            memcpy(&cells[r][left], &cells[r + units][left], width);
+            dirty[r] = true;
+        }
+        os_erase_area(bottom - units + 2, left + 1, bottom + 1, right + 1, -1);
+    } else if (units < 0) {
+        for (int r = bottom; r >= top - units; r--) {
+            memcpy(&cells[r][left], &cells[r + units][left], width);
+            dirty[r] = true;
+        }
+        os_erase_area(top + 1, left + 1, top - units, right + 1, -1);
+    }
+}
+
+void os_set_cursor(int row, int col) {
+    tm_screen_set_cursor(row - 1, col - 1);
+}
+
+int os_font_data(int font, int* height, int* width) {
+    if (font == TEXT_FONT || font == FIXED_WIDTH_FONT) {
+        *height = 1;
+        *width  = 1;
+        return 1;
+    }
+    // No picture font and no character graphics font (Beyond Zork then
+    // draws its map with plain characters).
+    return 0;
+}
+
+void os_set_font(int font) {
+    (void)font;
+}
+
+void os_set_text_style(int style) {
+    current_style = style;
+}
+
+int os_get_text_style(void) {
+    return current_style;
+}
+
+void os_set_colour(int fg, int bg) {
+    current_fg = fg >= 2 && fg <= 12 ? fg : z_header.default_foreground;
+    current_bg = bg >= 2 && bg <= 12 ? bg : z_header.default_background;
+}
+
+int os_peek_colour(void) {
+    return cells[cursor_row][cursor_col].bg;
+}
+
+zword os_to_true_colour(int index) {
+    return index >= 2 && index <= 12 ? true_colours[index] : 0;
+}
+
+int os_from_true_colour(zword colour) {
+    // The nearest of the eleven colours.
+    int best = BLACK_COLOUR, best_distance = 1 << 30;
+    for (int i = 2; i <= 12; i++) {
+        int distance = 0;
+        for (int shift = 0; shift <= 10; shift += 5) {
+            int d = (int)((colour >> shift) & 31) - (int)((true_colours[i] >> shift) & 31);
+            distance += d * d;
+        }
+        if (distance < best_distance) {
+            best          = i;
+            best_distance = distance;
+        }
+    }
+    return best;
+}
+
+int os_char_width(zchar c) {
+    (void)c;
+    return 1;
+}
+
+int os_string_width(const zchar* s) {
+    int   width = 0;
+    zchar c;
+    while ((c = *s++) != 0) {
+        if (c == ZC_NEW_STYLE || c == ZC_NEW_FONT) {
+            s++;
+        } else {
+            width += os_char_width(c);
+        }
+    }
+    return width;
+}
+
+int os_check_unicode(int font, zchar c) {
+    (void)font;
+    // Bit 0: can show it; bit 1: can read it from the keyboard.
+    return terminal_font_has_glyph(c) ? 3 : 0;
+}
+
+bool os_repaint_window(int win, int ypos_old, int ypos_new, int xpos, int ysize, int xsize) {
+    (void)win, (void)ypos_old, (void)ypos_new, (void)xpos, (void)ysize, (void)xsize;
+    return FALSE;
+}
+
+void os_beep(int volume) {
+    (void)volume;
+}
+
+void os_reset_screen(void) {
+    os_set_text_style(0);
+}
+
+// No pictures yet (Zork Zero, Arthur, Shogun and Journey have them).
+int os_picture_data(int picture, int* height, int* width) {
+    (void)picture;
+    *height = 0;
+    *width  = 0;
+    return 0;
+}
+
+void os_draw_picture(int picture, int y, int x) {
+    (void)picture, (void)y, (void)x;
+}
+
+// No sound.
+void os_init_sound(void) {}
+void os_prepare_sample(int number) { (void)number; }
+void os_finish_with_sample(int number) { (void)number; }
+void os_start_sample(int number, int volume, int repeats, zword eos) {
+    (void)number, (void)volume, (void)repeats, (void)eos;
+}
+void os_stop_sample(int number) { (void)number; }

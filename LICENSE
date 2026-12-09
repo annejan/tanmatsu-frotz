@@ -1,0 +1,30 @@
+Frotz for Tanmatsu
+==================
+
+Frotz for Tanmatsu is Frotz (https://gitlab.com/DavidGriffith/frotz), the
+Z-machine interpreter for Infocom's games and other interactive fiction,
+with a front end for the Tanmatsu badge. The parts have these licences.
+LICENSES/ has every licence text; REUSE.toml and the SPDX header of each
+source file say which file is under which.
+
+1. Frotz (components/frotz/frotz, a submodule, unchanged) is copyright
+   Stefan Jokisch, David Griffith and the Frotz contributors, under the
+   GNU General Public License, version 2 or later.
+
+2. The Tanmatsu front end (main, components/frotz/port, the build files
+   and tools) is copyright (c) 2026 Anne Jan Brouwer, under the GNU General
+   Public License, version 2 or later. Files shared with other Tanmatsu
+   ports say so in their SPDX header: sdlog is BSD-2-Clause, crashlog and
+   terminal_font are MIT.
+
+3. The glyphs in components/frotz/port/terminal_font.c are from GNU
+   Unifont, copyright Roman Czyborra, Paul Hardy and the Unifont
+   contributors, under the SIL Open Font License 1.1.
+
+The app is the GPL-2.0-or-later program as a whole. It does not contain
+any story files. Use your own copy of the games (Infocom's games are sold
+by GOG and others), or free stories made with Inform.
+
+metadata/LICENSE, the licence file of the app repository package, is this
+text followed by the full text of every licence in LICENSES/
+(tools/mklicense.sh).
