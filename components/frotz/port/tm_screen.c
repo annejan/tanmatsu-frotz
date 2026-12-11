@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "bsp/display.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "frotz.h"
 #include "frotz_tanmatsu.h"
@@ -293,9 +294,79 @@ void tm_screen_begin_draw(void) {
     }
 }
 
+// Automatic rotation, on devices whose badge-bsp has it (the WHY2025 badge, with its accelerometer): the finished
+// picture is turned with the device before it goes out. The picture is drawn for the default rotation as always, so
+// nothing else changes. A quarter turn only fits a square panel; a half turn fits any. The functions are declared
+// weak, so with a badge-bsp without them this does nothing.
+extern esp_err_t              bsp_display_set_auto_rotation(bool enable) __attribute__((weak));
+extern bsp_display_rotation_t bsp_display_get_rotation(void) __attribute__((weak));
+static bsp_display_rotation_t shown_rotation;
+static uint16_t*              turned = NULL;  // the turned picture
+
+static bsp_display_rotation_t current_rotation(void) {
+    static bool asked = false;
+    if (!asked) {
+        asked = true;
+        if (bsp_display_set_auto_rotation != NULL) {
+            bsp_display_set_auto_rotation(true);
+        }
+    }
+    return bsp_display_get_rotation != NULL ? bsp_display_get_rotation() : bsp_display_get_default_rotation();
+}
+
+// Quarter turns of the panel's memory from the default rotation, in the direction of PAX's PAX_O_ROT_CCW (which is
+// how tm_screen_init() lays out the default rotation 90)
+static int extra_turns(void) {
+    int turns = ((int)current_rotation() - (int)bsp_display_get_default_rotation()) & 3;
+    if ((turns & 1) && h_res != v_res) {
+        return 0;
+    }
+    return turns;
+}
+
+static const uint16_t* turn_picture(int turns) {
+    const uint16_t* src = pax_buf_get_pixels(&fb);
+    if (turns == 0) {
+        return src;
+    }
+    if (turned == NULL) {
+        turned = heap_caps_malloc(h_res * v_res * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (turned == NULL) {
+            return src;
+        }
+    }
+    const size_t w = h_res, h = v_res;
+    for (size_t y = 0; y < h; y++) {
+        uint16_t* out = turned + y * w;
+        for (size_t x = 0; x < w; x++) {
+            switch (turns) {
+                case 1:  // the pixel at (x, y) goes to (y, h - 1 - x); w == h
+                    out[x] = src[x * w + (w - 1 - y)];
+                    break;
+                case 2:
+                    out[x] = src[(h - 1 - y) * w + (w - 1 - x)];
+                    break;
+                default:  // 3: the pixel at (x, y) goes to (w - 1 - y, x)
+                    out[x] = src[(h - 1 - x) * w + y];
+                    break;
+            }
+        }
+    }
+    return turned;
+}
+
 void tm_screen_present(void) {
-    bsp_display_blit(0, 0, h_res, v_res, pax_buf_get_pixels(&fb));
+    shown_rotation = current_rotation();
+    const uint16_t* picture = turn_picture(extra_turns());
+    bsp_display_blit(0, 0, h_res, v_res, picture);
     blit_pending = true;
+}
+
+void tm_screen_follow_rotation(void) {
+    if (current_rotation() != shown_rotation) {
+        tm_screen_begin_draw();  // the turned picture may still be going out
+        tm_screen_present();
+    }
 }
 
 void tm_screen_flush(bool show_cursor) {

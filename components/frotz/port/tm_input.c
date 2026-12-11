@@ -138,9 +138,12 @@ uint16_t tm_input_key(int timeout_ms) {
             }
             wait = total - elapsed;
         }
+        // Not longer than a quarter second at a time, to turn the picture when the device was turned
+        TickType_t        slice = wait < pdMS_TO_TICKS(250) ? wait : pdMS_TO_TICKS(250);
         bsp_input_event_t event;
-        if (queue == NULL || xQueueReceive(queue, &event, wait) != pdTRUE) {
-            if (timeout_ms >= 0) {
+        if (queue == NULL || xQueueReceive(queue, &event, slice) != pdTRUE) {
+            tm_screen_follow_rotation();
+            if (timeout_ms >= 0 && slice == wait) {
                 return ZC_TIME_OUT;
             }
             continue;
