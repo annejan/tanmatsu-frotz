@@ -33,6 +33,8 @@ extern "C" {
 bool     tm_screen_init(void);
 void     tm_screen_clear(void);
 void     tm_screen_flush(bool show_cursor);
+// Shows the picture again, turned, when the device was turned (on a badge-bsp with automatic rotation).
+void     tm_screen_follow_rotation(void);
 void     tm_screen_put(int row, int col, uint16_t c, int style, int fg, int bg);
 void     tm_screen_text(int row, int col, const char* utf8, int style, int fg, int bg);
 void     tm_screen_set_cursor(int row, int col);
